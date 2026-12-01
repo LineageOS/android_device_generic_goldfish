@@ -7,6 +7,7 @@ target_notice_file_txt := $(TARGET_OUT_INTERMEDIATES)/NOTICE.txt
 emulator_img_source_prop := $(TARGET_OUT_INTERMEDIATES)/source.properties
 $(emulator_img_source_prop): $(PRODUCT_SDK_ADDON_SYS_IMG_SOURCE_PROP)
 	$(process_prop_template)
+	$(hide) sed -i 's/^\(AndroidVersion\.ApiLevel=[0-9]*\)\..*/\1/' $@
 
 ifeq ($(TARGET_ARCH), x86)
 # a 32bit guest on a 64bit kernel
