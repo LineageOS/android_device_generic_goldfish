@@ -235,7 +235,7 @@ struct GoldfishAllocator : public BnAllocator {
             break;
 
         case PixelFormat::BGRA_8888:
-            req.glFormat = GL_RGBA;
+            req.glFormat = GL_BGRA_EXT;
             req.glType = GL_UNSIGNED_BYTE;
 
             req.drmFormat = DRM_FORMAT_ARGB8888;

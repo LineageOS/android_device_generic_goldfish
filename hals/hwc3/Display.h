@@ -121,12 +121,12 @@ class Display {
     HWC3::Error setIdleTimerEnabled(int32_t timeoutMs);
     HWC3::Error setColorTransform(const std::vector<float>& transform);
     HWC3::Error setBrightness(float brightness);
+
     HWC3::Error setClientTarget(buffer_handle_t buffer, const ndk::ScopedFileDescriptor& fence,
                                 common::Dataspace dataspace,
                                 const std::vector<common::Rect>& damage);
     HWC3::Error setOutputBuffer(buffer_handle_t buffer, const ndk::ScopedFileDescriptor& fence);
-    HWC3::Error setExpectedPresentTime(
-        const std::optional<ClockMonotonicTimestamp>& expectedPresentTime);
+
     HWC3::Error validate(DisplayChanges* outChanges);
     HWC3::Error acceptChanges();
     HWC3::Error present(::android::base::unique_fd* outDisplayFence,
@@ -177,7 +177,7 @@ class Display {
     };
     PresentFlowState mPresentFlowState = PresentFlowState::WAITING_FOR_VALIDATE;
     DisplayChanges mPendingChanges;
-    std::optional<TimePoint> mExpectedPresentTime;
+
     std::unordered_map<int64_t, std::unique_ptr<Layer>> mLayers;
     // Ordered layers available after validate().
     std::vector<Layer*> mOrderedLayers;

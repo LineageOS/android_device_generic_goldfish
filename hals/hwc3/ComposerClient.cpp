@@ -751,13 +751,7 @@ namespace {
         }                                                                                   \
     } while (0)
 
-#define DISPATCH_DISPLAY_BOOL_COMMAND_AND_DATA(displayCmd, commandResults, display, field, data, \
-                                               funcName)                                         \
-    do {                                                                                         \
-        if (displayCmd.field) {                                                                  \
-            executeDisplayCommand##funcName(commandResults, display, displayCmd.data);           \
-        }                                                                                        \
-    } while (0)
+
 
 #define LOG_DISPLAY_COMMAND_ERROR(display, error)                                      \
     do {                                                                               \
@@ -796,15 +790,14 @@ void ComposerClient::executeDisplayCommand(CommandResultWriter& commandResults,
                              SetClientTarget);
     DISPATCH_DISPLAY_COMMAND(displayCommand, commandResults, *display, virtualDisplayOutputBuffer,
                              SetOutputBuffer);
-    DISPATCH_DISPLAY_BOOL_COMMAND_AND_DATA(displayCommand, commandResults, *display,
-                                           validateDisplay, expectedPresentTime, ValidateDisplay);
+    DISPATCH_DISPLAY_BOOL_COMMAND(displayCommand, commandResults, *display,
+                                  validateDisplay, ValidateDisplay);
     DISPATCH_DISPLAY_BOOL_COMMAND(displayCommand, commandResults, *display, acceptDisplayChanges,
                                   AcceptDisplayChanges);
     DISPATCH_DISPLAY_BOOL_COMMAND(displayCommand, commandResults, *display, presentDisplay,
                                   PresentDisplay);
-    DISPATCH_DISPLAY_BOOL_COMMAND_AND_DATA(displayCommand, commandResults, *display,
-                                           presentOrValidateDisplay, expectedPresentTime,
-                                           PresentOrValidateDisplay);
+    DISPATCH_DISPLAY_BOOL_COMMAND(displayCommand, commandResults, *display,
+                                  presentOrValidateDisplay, PresentOrValidateDisplay);
 }
 
 void ComposerClient::executeLayerCommand(CommandResultWriter& commandResults, Display& display,
@@ -934,19 +927,12 @@ void ComposerClient::executeDisplayCommandSetOutputBuffer(CommandResultWriter& c
 }
 
 void ComposerClient::executeDisplayCommandValidateDisplay(
-    CommandResultWriter& commandResults, Display& display,
-    const std::optional<ClockMonotonicTimestamp> expectedPresentTime) {
+    CommandResultWriter& commandResults, Display& display) {
     DEBUG_LOG("%s", __FUNCTION__);
-
-    auto error = display.setExpectedPresentTime(expectedPresentTime);
-    if (error != HWC3::Error::None) {
-        LOG_DISPLAY_COMMAND_ERROR(display, error);
-        commandResults.addError(error);
-    }
 
     DisplayChanges changes;
 
-    error = display.validate(&changes);
+    auto error = display.validate(&changes);
     if (error != HWC3::Error::None) {
         LOG_DISPLAY_COMMAND_ERROR(display, error);
         commandResults.addError(error);
@@ -969,21 +955,14 @@ void ComposerClient::executeDisplayCommandAcceptDisplayChanges(CommandResultWrit
 }
 
 void ComposerClient::executeDisplayCommandPresentOrValidateDisplay(
-    CommandResultWriter& commandResults, Display& display,
-    const std::optional<ClockMonotonicTimestamp> expectedPresentTime) {
+    CommandResultWriter& commandResults, Display& display) {
     DEBUG_LOG("%s", __FUNCTION__);
 
     // TODO: Support SKIP_VALIDATE.
 
-    auto error = display.setExpectedPresentTime(expectedPresentTime);
-    if (error != HWC3::Error::None) {
-        LOG_DISPLAY_COMMAND_ERROR(display, error);
-        commandResults.addError(error);
-    }
-
     DisplayChanges changes;
 
-    error = display.validate(&changes);
+    auto error = display.validate(&changes);
     if (error != HWC3::Error::None) {
         LOG_DISPLAY_COMMAND_ERROR(display, error);
         commandResults.addError(error);

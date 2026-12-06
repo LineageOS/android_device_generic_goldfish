@@ -36,6 +36,7 @@ on early-init
     setprop debug.angle.feature_overrides_disabled ${ro.boot.hardware.angle_feature_overrides_disabled}
     setprop vendor.qemu.dev.bootcomplete 0
 
+    write /sys/module/firmware_class/parameters/path /vendor/firmware
     start vendor.dlkm_loader
     exec u:r:modprobe:s0 -- /system/bin/modprobe -a -d /system/lib/modules zram.ko
 
@@ -224,13 +225,17 @@ service bt_vhci_forwarder /vendor/bin/bt_vhci_forwarder -virtio_console_dev=/dev
     group root bluetooth
 
 on property:vendor.qemu.vport.uwb=*
-    symlink ${vendor.qemu.vport.uwb} /dev/hvc2
+    symlink ${vendor.qemu.vport.uwb} /dev/uwb0
     start vendor.uwb_hal
 
-service vendor.uwb_hal /vendor/bin/hw/android.hardware.uwb-service /dev/hvc2
+service vendor.uwb_hal /vendor/bin/hw/android.hardware.uwb-service /dev/uwb0
     class hal
     user uwb
     disabled
+
+on property:vendor.qemu.vport.nfc=*
+    symlink ${vendor.qemu.vport.nfc} /dev/nfc_nci
+    start nfc_hal_service
 
 # Enable zram only once per boot. From:
 

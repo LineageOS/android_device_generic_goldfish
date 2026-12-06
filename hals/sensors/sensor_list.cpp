@@ -407,12 +407,8 @@ static_assert(kSensorNumber == sizeof(kQemuSensorName) / sizeof(kQemuSensorName[
 
 int getSensorNumber() { return kSensorNumber; }
 
-bool isSensorHandleValid(const int h) {
-    return h >= 0 && h < kSensorNumber;
-}
-
 const SensorInfo* getSensorInfoByHandle(const int h) {
-    return isSensorHandleValid(h) ? &kAllSensors[h] : nullptr;
+    return ((h >= 0) && (h < kSensorNumber)) ? &kAllSensors[h] : nullptr;
 }
 
 const char* getQemuSensorNameByHandle(const int h) {

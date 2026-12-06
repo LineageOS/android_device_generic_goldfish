@@ -45,6 +45,7 @@ cc_library_shared {
         "mesa_gfxstream_guest_android",
         "mesa_platform_virtgpu",
         "mesa_util",
+        "vulkan_util",
     ],
 
     header_libs: [

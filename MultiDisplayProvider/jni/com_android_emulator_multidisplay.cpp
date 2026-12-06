@@ -32,6 +32,7 @@
 #include <nativehelper/ScopedLocalRef.h>
 #include <qemu_pipe_bp.h>
 #include <sys/epoll.h>
+#include <mutex>
 
 
 #include "android_runtime/AndroidRuntime.h"
@@ -82,6 +83,9 @@ struct FrameListener : public ConsumerBase::FrameAvailableListener {
     uint32_t mId;
     uint32_t mCb;
     const std::unique_ptr<gfxstream::Gralloc> mGfxGralloc;
+    BufferItem mLastBuffer;
+    bool mHasLastBuffer {false};
+    std::mutex mLock;
 public:
     uint32_t extractHostHandle(buffer_handle_t handle) const {
         uint32_t cbHandle {0};
@@ -97,8 +101,12 @@ public:
     }
 
     void onFrameAvailable(const BufferItem& item) override {
+        std::lock_guard<std::mutex> lock(mLock);
         BufferItem bufferItem;
-        mConsumer->acquireBuffer(&bufferItem, 0);
+        if (mConsumer->acquireBuffer(&bufferItem, 0) != NO_ERROR) {
+            ALOGE("Failed to acquire buffer");
+            return;
+        }
         ANativeWindowBuffer* b = bufferItem.mGraphicBuffer->getNativeBuffer();
         if (b && b->handle) {
             uint32_t cbHandle = extractHostHandle(b->handle);
@@ -120,7 +128,13 @@ public:
         else {
             ALOGE("cannot get native buffer");
         }
-        mConsumer->releaseBuffer(bufferItem);
+
+        // Release the previous buffer AFTER we acquired and bound the new one.
+        if (mHasLastBuffer) {
+            mConsumer->releaseBuffer(mLastBuffer);
+        }
+        mLastBuffer = bufferItem;
+        mHasLastBuffer = true;
     }
     void setDefaultBufferSize(uint32_t w, uint32_t h) {
         mConsumer->setDefaultBufferSize(w, h);
@@ -130,6 +144,11 @@ public:
                 isMinigbmFromProperty() ? gfxstream::createPlatformGralloc()
                 : nullptr) {
     }
+    ~FrameListener() override {
+        if (mHasLastBuffer && mConsumer != nullptr) {
+            mConsumer->releaseBuffer(mLastBuffer);
+        }
+    }
 };
 
 sp<FrameListener> gFrameListener[MAX_DISPLAYS + 1];
@@ -137,11 +156,12 @@ sp<FrameListener> gFrameListener[MAX_DISPLAYS + 1];
 static jobject nativeCreateSurface(JNIEnv *env, jobject obj, jint id, jint width, jint height)
 {
     ALOGI("create surface for %d", id);
-    // Create surface for this new display
+    // Create surface for this new display with 3 buffers to support double-buffering sync without deadlock
     auto [bufferItemConsumer, surface] =
-        BufferItemConsumer::create(GRALLOC_USAGE_HW_RENDER);
+        BufferItemConsumer::create(GRALLOC_USAGE_HW_RENDER, 3);
     gFrameListener[id] = new FrameListener(bufferItemConsumer, id);
     gFrameListener[id]->setDefaultBufferSize(width, height);
+    bufferItemConsumer->setMaxAcquiredBufferCount(2); // Hold up to 2 buffers (current and last)
     bufferItemConsumer->setFrameAvailableListener(gFrameListener[id]);
 
     return android_view_Surface_createFromSurface(env, surface);

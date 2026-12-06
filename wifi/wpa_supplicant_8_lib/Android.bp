@@ -32,7 +32,6 @@ license {
 cc_library_static {
     name: "lib_driver_cmd_simulated",
     shared_libs: [
-        "libc",
         "libcutils",
         "liblog",
     ],

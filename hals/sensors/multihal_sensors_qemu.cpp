@@ -112,12 +112,12 @@ double MultihalSensors::randomError(float lo, float hi) {
     return distribution(gen);
 }
 
-void MultihalSensors::parseQemuSensorEventLocked(QemuSensorsProtocolState* state) {
+bool MultihalSensors::parseQemuSensorEventLocked(QemuSensorsProtocolState* state) {
     char buf[256];
     const int len = m_sensorsTransport->Receive(DATA, buf, sizeof(buf) - 1);
     if (len < 0) {
         ALOGE("%s:%d: receive for %s failed", __func__, __LINE__, m_sensorsTransport->Name());
-        return;
+        return false;
     }
 
     const int64_t nowNs = ::android::elapsedRealtimeNano();
@@ -383,6 +383,8 @@ void MultihalSensors::parseQemuSensorEventLocked(QemuSensorsProtocolState* state
     if (!parsed) {
         ALOGW("%s:%d: don't know how to parse '%s'", __func__, __LINE__, buf);
     }
+
+    return true;
 }
 
 }  // namespace

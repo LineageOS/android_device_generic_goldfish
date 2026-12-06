@@ -156,13 +156,11 @@ class ComposerClient : public BnComposerClient {
     void executeDisplayCommandSetOutputBuffer(CommandResultWriter& commandResults, Display& display,
                                               const Buffer& buffer);
     void executeDisplayCommandValidateDisplay(
-        CommandResultWriter& commandResults, Display& display,
-        const std::optional<ClockMonotonicTimestamp> expectedPresentTime);
+        CommandResultWriter& commandResults, Display& display);
     void executeDisplayCommandAcceptDisplayChanges(CommandResultWriter& commandResults,
                                                    Display& display);
     void executeDisplayCommandPresentOrValidateDisplay(
-        CommandResultWriter& commandResults, Display& display,
-        const std::optional<ClockMonotonicTimestamp> expectedPresentTime);
+        CommandResultWriter& commandResults, Display& display);
     void executeDisplayCommandPresentDisplay(CommandResultWriter& commandResults, Display& display);
 
     void executeLayerCommandSetLayerCursorPosition(CommandResultWriter& commandResults,

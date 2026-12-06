@@ -117,10 +117,15 @@ Return<void> MultihalSensors::debug(const hidl_handle& fd, const hidl_vec<hidl_s
 Return<void> MultihalSensors::getSensorsList_2_1(getSensorsList_2_1_cb _hidl_cb) {
     std::vector<SensorInfo> sensors;
 
-    uint32_t mask = m_availableSensorsMask;
-    for (int i = 0; mask; ++i, mask >>= 1) {
-        if (mask & 1) {
-            sensors.push_back(*getSensorInfoByHandle(i));
+    {
+        std::unique_lock<std::mutex> lock(m_mtx);
+        uint32_t mask = m_availableSensorsMask;
+        for (int i = 0; mask; ++i, mask >>= 1) {
+            if (mask & 1) {
+                if (const SensorInfo* sensor = getSensorInfoByHandle(i)) {
+                    sensors.push_back(*sensor);
+                }
+            }
         }
     }
 
@@ -141,16 +146,23 @@ Return<Result> MultihalSensors::setOperationMode(const OperationMode mode) {
 
 Return<Result> MultihalSensors::activate(const int32_t sensorHandle,
                                          const bool enabled) {
-    if (!isSensorHandleValid(sensorHandle)) {
+    const SensorInfo* sensor = getSensorInfoByHandle(sensorHandle);
+    if (!sensor) {
         return Result::BAD_VALUE;
     }
 
     std::unique_lock<std::mutex> lock(m_mtx);
+    if (!(m_availableSensorsMask & (1U  << sensorHandle))) {
+        return Result::BAD_VALUE;
+    }
+
+    if (!m_halProxyCallback) {
+        return Result::INVALID_OPERATION;
+    }
+
     BatchInfo& batchInfo = m_batchInfo[sensorHandle];
 
     if (enabled) {
-        const SensorInfo* sensor = getSensorInfoByHandle(sensorHandle);
-        LOG_ALWAYS_FATAL_IF(!sensor);
         if (isContiniousReportingSensor(sensor->flags)) {
             if (batchInfo.samplingPeriodNs <= 0) {
                 return Result::BAD_VALUE;
@@ -168,7 +180,7 @@ Return<Result> MultihalSensors::activate(const int32_t sensorHandle,
             doPostSensorEventLocked(*sensor,
                                     activationOnChangeSensorEvent(sensorHandle, *sensor));
         }
-        sendAdditionalInfoReport(sensorHandle);
+        sendAdditionalInfoReport(*sensor);
         m_activeSensorsMask = m_activeSensorsMask | (1u << sensorHandle);
     } else {
         m_activeSensorsMask = m_activeSensorsMask & ~(1u << sensorHandle);
@@ -252,18 +264,20 @@ Return<Result> MultihalSensors::batch(const int32_t sensorHandle,
                                       const int64_t maxReportLatencyNs) {
     (void)maxReportLatencyNs;
 
-    if (!isSensorHandleValid(sensorHandle)) {
+    const SensorInfo* sensor = getSensorInfoByHandle(sensorHandle);
+    if (!sensor) {
         return Result::BAD_VALUE;
     }
-
-    const SensorInfo* sensor = getSensorInfoByHandle(sensorHandle);
-    LOG_ALWAYS_FATAL_IF(!sensor);
 
     if (samplingPeriodNs < sensor->minDelay) {
         return Result::BAD_VALUE;
     }
 
     std::unique_lock<std::mutex> lock(m_mtx);
+    if (!(m_availableSensorsMask & (1U << sensorHandle))) {
+        return Result::BAD_VALUE;
+    }
+
     if (m_opMode == OperationMode::NORMAL) {
         m_batchInfo[sensorHandle].samplingPeriodNs = samplingPeriodNs;
 
@@ -291,16 +305,18 @@ Return<Result> MultihalSensors::batch(const int32_t sensorHandle,
 }
 
 Return<Result> MultihalSensors::flush(const int32_t sensorHandle) {
-    if (!isSensorHandleValid(sensorHandle)) {
+    const SensorInfo* sensor = getSensorInfoByHandle(sensorHandle);
+    if (!sensor) {
         return Result::BAD_VALUE;
     }
-
-    const SensorInfo* sensor = getSensorInfoByHandle(sensorHandle);
-    LOG_ALWAYS_FATAL_IF(!sensor);
 
     std::unique_lock<std::mutex> lock(m_mtx);
     if (!isSensorActive(sensorHandle)) {
         return Result::BAD_VALUE;
+    }
+
+    if (!m_halProxyCallback) {
+        return Result::INVALID_OPERATION;
     }
 
     Event event;
@@ -309,15 +325,17 @@ Return<Result> MultihalSensors::flush(const int32_t sensorHandle) {
     event.u.meta.what = MetaDataEventType::META_DATA_FLUSH_COMPLETE;
 
     doPostSensorEventLocked(*sensor, event);
-    sendAdditionalInfoReport(sensorHandle);
+    sendAdditionalInfoReport(*sensor);
 
     return Result::OK;
 }
 
 Return<Result> MultihalSensors::injectSensorData_2_1(const Event& event) {
-    if (!isSensorHandleValid(event.sensorHandle)) {
+    const SensorInfo* sensor = getSensorInfoByHandle(event.sensorHandle);
+    if (!sensor) {
         return Result::BAD_VALUE;
     }
+
     if (event.sensorType == SensorType::ADDITIONAL_INFO) {
         return Result::OK;
     }
@@ -326,8 +344,11 @@ Return<Result> MultihalSensors::injectSensorData_2_1(const Event& event) {
     if (m_opMode != OperationMode::DATA_INJECTION) {
         return Result::INVALID_OPERATION;
     }
-    const SensorInfo* sensor = getSensorInfoByHandle(event.sensorHandle);
-    LOG_ALWAYS_FATAL_IF(!sensor);
+
+    if (!m_halProxyCallback) {
+        return Result::INVALID_OPERATION;
+    }
+
     if (sensor->type != event.sensorType) {
         return Result::BAD_VALUE;
     }
@@ -337,6 +358,10 @@ Return<Result> MultihalSensors::injectSensorData_2_1(const Event& event) {
 }
 
 Return<Result> MultihalSensors::initialize(const sp<IHalProxyCallback>& halProxyCallback) {
+    if (!halProxyCallback) {
+        return Result::BAD_VALUE;
+    }
+
     std::unique_lock<std::mutex> lock(m_mtx);
     m_opMode = OperationMode::NORMAL;
     m_halProxyCallback = halProxyCallback;
@@ -361,6 +386,7 @@ void MultihalSensors::doPostSensorEventLocked(const SensorInfo& sensor,
     const bool isWakeupEvent =
         sensor.flags & static_cast<uint32_t>(SensorFlagBits::WAKE_UP);
 
+    LOG_ALWAYS_FATAL_IF(!m_halProxyCallback);
     m_halProxyCallback->postEvents(
         {event},
         m_halProxyCallback->createScopedWakelock(isWakeupEvent));
@@ -387,22 +413,22 @@ void MultihalSensors::setAdditionalInfoFrames() {
             {additionalInfoBegin, additionalInfoSensorPlacement, additionalInfoEnd});
 }
 
-void MultihalSensors::sendAdditionalInfoReport(int sensorHandle) {
-    const SensorInfo* sensor = getSensorInfoByHandle(sensorHandle);
+void MultihalSensors::sendAdditionalInfoReport(const SensorInfo& sensor) {
     const bool isWakeupEvent =
-        sensor->flags & static_cast<uint32_t>(SensorFlagBits::WAKE_UP);
+        sensor.flags & static_cast<uint32_t>(SensorFlagBits::WAKE_UP);
     std::vector<Event> events;
 
     for (const auto& frame : mAdditionalInfoFrames) {
         events.emplace_back(Event{
                 .timestamp = android::elapsedRealtimeNano(),
-                .sensorHandle = sensorHandle,
+                .sensorHandle = sensor.sensorHandle,
                 .sensorType = SensorType::ADDITIONAL_INFO,
                 .u.additional = frame,
         });
     }
 
     if (!events.empty()) {
+        LOG_ALWAYS_FATAL_IF(!m_halProxyCallback);
         m_halProxyCallback->postEvents(
                 events,
                 m_halProxyCallback->createScopedWakelock(isWakeupEvent));
@@ -411,18 +437,6 @@ void MultihalSensors::sendAdditionalInfoReport(int sensorHandle) {
 
 bool MultihalSensors::qemuSensorThreadSendCommand(const char cmd) const {
     return TEMP_FAILURE_RETRY(write(m_callersFd.get(), &cmd, 1)) == 1;
-}
-
-bool MultihalSensors::isSensorHandleValid(int sensorHandle) const {
-    if (!goldfish::isSensorHandleValid(sensorHandle)) {
-        return false;
-    }
-
-    if (!(m_availableSensorsMask & (1u << sensorHandle))) {
-        return false;
-    }
-
-    return true;
 }
 
 void MultihalSensors::qemuSensorListenerThread() {
@@ -471,7 +485,9 @@ void MultihalSensors::batchThread() {
             m_batchQueue.pop();
 
             const int sensorHandle = evRef.sensorHandle;
-            LOG_ALWAYS_FATAL_IF(!goldfish::isSensorHandleValid(sensorHandle));
+            const SensorInfo* sensor = getSensorInfoByHandle(sensorHandle);
+            LOG_ALWAYS_FATAL_IF(!sensor);
+
             if (!isSensorActive(sensorHandle)) {
                 continue;
             }
@@ -482,8 +498,6 @@ void MultihalSensors::batchThread() {
                       __func__, __LINE__, sensorHandle);
             } else {
                 batchInfo.event.timestamp = evRef.timestamp;
-                const SensorInfo* sensor = getSensorInfoByHandle(sensorHandle);
-                LOG_ALWAYS_FATAL_IF(!sensor);
                 doPostSensorEventLocked(*sensor, batchInfo.event);
             }
 

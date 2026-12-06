@@ -16,6 +16,8 @@
 
 #define FAILURE_DEBUG_PREFIX "RadioVoice"
 
+#include <format>
+
 #include "RadioVoice.h"
 
 #include "atCmds.h"
@@ -428,14 +430,15 @@ ScopedAStatus RadioVoice::getMute(const int32_t serial) {
         bool isMuted = false;
 
         const AtResponsePtr response =
-            mAtConversation(requestPipe, atCmds::getCurrentCalls,
+            mAtConversation(requestPipe, atCmds::getMute,
                             [](const AtResponse& response) -> bool {
                                return response.holds<CMUT>() ||
+                                      response.isOK() ||
                                       response.holds<CmeError>();
                             });
         if (!response || response->isParseError()) {
-             NOT_NULL(mRadioVoiceResponse)->getCurrentCallsResponse(
-                    makeRadioResponseInfo(serial, FAILURE(RadioError::INTERNAL_ERR)), {});
+             NOT_NULL(mRadioVoiceResponse)->getMuteResponse(
+                    makeRadioResponseInfo(serial, FAILURE(RadioError::INTERNAL_ERR)), false);
             return false;
         } else if (const CMUT* cmut = response->get_if<CMUT>()) {
             isMuted = cmut->on;
@@ -569,7 +572,7 @@ ScopedAStatus RadioVoice::sendUssd(const int32_t serial,
                                    const std::string& ussd) {
     mAtChannel->queueRequester([this, serial, ussd]
                                (const AtChannel::RequestPipe requestPipe) -> bool {
-        requestPipe(std::format("AT+CUSD=1,\"%s\"", ussd));
+        requestPipe(std::format("AT+CUSD=1,\"{0:s}\"", ussd));
         NOT_NULL(mRadioVoiceResponse)->sendUssdResponse(
             makeRadioResponseInfo(serial));
         return true;
@@ -681,7 +684,7 @@ ScopedAStatus RadioVoice::setClir(const int32_t serial, const int32_t clirStatus
 
         RadioError status = RadioError::NONE;
 
-        const std::string request = std::format("AT+CLIR: {0:d}", clirStatus);
+        const std::string request = std::format("AT+CLIR={0:d}", clirStatus);
         const AtResponsePtr response =
             mAtConversation(requestPipe, request,
                             [](const AtResponse& response) -> bool {
@@ -721,8 +724,8 @@ ScopedAStatus RadioVoice::setMute(const int32_t serial,
                                       response.holds<CmeError>();
                             });
         if (!response || response->isParseError()) {
-             NOT_NULL(mRadioVoiceResponse)->getCurrentCallsResponse(
-                    makeRadioResponseInfo(serial, FAILURE(RadioError::INTERNAL_ERR)), {});
+             NOT_NULL(mRadioVoiceResponse)->setMuteResponse(
+                    makeRadioResponseInfo(serial, FAILURE(RadioError::INTERNAL_ERR)));
             return false;
         } else if (const CmeError* cmeError = response->get_if<CmeError>()) {
             status = cmeError->getErrorAndLog(FAILURE_DEBUG_PREFIX, kFunc, __LINE__);
@@ -796,6 +799,12 @@ void RadioVoice::atResponseSink(const AtResponsePtr& response) {
 void RadioVoice::handleUnsolicited(const AtResponse::RING&) {
     if (mRadioVoiceIndication) {
         mRadioVoiceIndication->callRing(RadioIndicationType::UNSOLICITED, true, {});
+        mRadioVoiceIndication->callStateChanged(RadioIndicationType::UNSOLICITED);
+    }
+}
+
+void RadioVoice::handleUnsolicited(const AtResponse::NoCarrier&) {
+    if (mRadioVoiceIndication) {
         mRadioVoiceIndication->callStateChanged(RadioIndicationType::UNSOLICITED);
     }
 }

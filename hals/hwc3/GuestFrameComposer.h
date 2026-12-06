@@ -65,16 +65,6 @@ class GuestFrameComposer : public FrameComposer {
     const DrmClient* getDrmPresenter() const override { return &mDrmClient; }
 
    private:
-    struct DisplayConfig {
-        int width;
-        int height;
-        int dpiX;
-        int dpiY;
-        int refreshRateHz;
-    };
-
-    HWC3::Error getDisplayConfigsFromSystemProp(std::vector<DisplayConfig>* configs);
-
     // Returns true if the given layer's buffer has supported format.
     bool canComposeLayer(Layer* layer);
 

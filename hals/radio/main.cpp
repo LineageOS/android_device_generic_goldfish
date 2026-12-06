@@ -14,15 +14,20 @@
  * limitations under the License.
  */
 
-#include <string_view>
-#include <memory>
-
-#include <cutils/properties.h>
 #include <fcntl.h>
+#include <string.h>
+#include <termios.h>
+#include <unistd.h>
+#include <stdlib.h>
+
 #include <linux/vm_sockets.h>
 
-#include <android-base/properties.h>
+#include <chrono>
+#include <memory>
+#include <string_view>
+#include <thread>
 
+#include <android-base/properties.h>
 #include <android/binder_interface_utils.h>
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
@@ -38,7 +43,6 @@
 #include "RadioSim.h"
 #include "RadioVoice.h"
 #include "Sap.h"
-
 #include "debug.h"
 
 namespace {
@@ -186,7 +190,7 @@ int mainImpl(impl::AtChannel::HostChannelFactory hostChannelFactory) {
     }
 
     const auto radioSim = registerService<RadioSim>(kSlot1Instance, atChannel);
-    if (!radioNetwork) {
+    if (!radioSim) {
         return EXIT_FAILURE;
     }
 
@@ -215,9 +219,8 @@ int mainImpl(impl::AtChannel::HostChannelFactory hostChannelFactory) {
     return EXIT_FAILURE;    // joinThreadPool is not expected to return
 }
 
-#ifdef ON_CUTTLEFISH
 unique_fd openHostChannel(const int vsockPort) {
-    unique_fd hostChannel(::socket(AF_VSOCK, SOCK_STREAM, 0));
+    unique_fd hostChannel(::socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0));
     if (!hostChannel.ok()) {
         return FAILURE_V(unique_fd(), "%s", "Could not open AF_VSOCK");
     }
@@ -235,40 +238,85 @@ unique_fd openHostChannel(const int vsockPort) {
 
     return hostChannel;
 }
-#else
+
 unique_fd openHostChannel(const char* channelName) {
-    const int fd = ::open(channelName, O_RDWR);
-    if (fd >= 0) {
-        return unique_fd(fd);
-    } else {
+    unique_fd fd(::open(channelName, O_RDWR | O_NOCTTY | O_CLOEXEC));
+    if (!fd.ok()) {
         return FAILURE_V(unique_fd(), "Could not open '%s'", channelName);
     }
+    // [TTY Channel Configuration]
+    // If the communication channel is a TTY device (e.g., virtio-console /dev/hvc*),
+    // it may translate newlines by default (corrupting binary SMS payloads and AT command delimiters).
+    // Raw character devices (e.g., virtio-serial /dev/vport* or goldfish-pipe) do not translate.
+    //
+    // If a TTY device is detected, configure it in raw mode to disable any translation.
+    // If we fail to configure raw mode, return an error immediately to prevent communication corruption.
+    if (::isatty(fd.get())) {
+        struct termios ios;
+        if (::tcgetattr(fd.get(), &ios) == 0) {
+            ::cfmakeraw(&ios);
+            if (::tcsetattr(fd.get(), TCSANOW, &ios) != 0) {
+                return FAILURE_V(unique_fd(), "Failed to tcsetattr for %s: %s",
+                                 channelName, strerror(errno));
+            }
+        } else {
+            return FAILURE_V(unique_fd(), "Failed to tcgetattr for %s: %s",
+                             channelName, strerror(errno));
+        }
+    }
+    return fd;
 }
-#endif
 
 }  // namespace
 
 int main(int /*argc*/, char** /*argv*/) {
+    std::string channelName;
 #ifdef ON_CUTTLEFISH
-    const char kPropName[] = "ro.boot.modem_simulator_ports";
-    const int vsockPort = android::base::GetIntProperty(kPropName, 0, 1);
-    if (vsockPort <= 0) {
-        RLOGE("'%s' must be an integer vsock port for the modem simulator", kPropName);
-        return 1;
+    constexpr char kPropModemSimulatorPorts[] = "ro.boot.modem_simulator_ports";
+    int vsockPort = 0;
+#endif
+    constexpr char kPropModemVport[] = "vendor.qemu.vport.modem";
+    // Unified Wait Loop: Wait up to 60 seconds for EITHER property to be set.
+    // This handles all configurations (legacy VSOCK, new virtio console) cleanly
+    // and prevents the early-boot crash loop.
+    for (int waitElapsedMs = 0; waitElapsedMs < 60000; waitElapsedMs += 500) {
+#ifdef ON_CUTTLEFISH
+        // Read the property as a string and parse the first port.
+        // This handles comma-separated lists of ports (e.g. "9600,9601" in DSDS).
+        std::string portsStr = android::base::GetProperty(kPropModemSimulatorPorts, "");
+        if (!portsStr.empty()) {
+            char* end;
+            long port = std::strtol(portsStr.c_str(), &end, 10);
+            if (end != portsStr.c_str() && port > 0) {
+                vsockPort = static_cast<int>(port);
+                break;
+            }
+        }
+#endif
+        channelName = android::base::GetProperty(kPropModemVport, "");
+        if (!channelName.empty()) {
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
 
-    return mainImpl([vsockPort](){ return openHostChannel(vsockPort); });
-#else
-    const char kPropName[] = "vendor.qemu.vport.modem";
+#ifdef ON_CUTTLEFISH
+    if (vsockPort > 0) {
+        return mainImpl([vsockPort](){ return openHostChannel(vsockPort); });
+    }
+#endif
 
-    std::string channelName = android::base::GetProperty(kPropName, "");
     if (channelName.empty()) {
-        RLOGE("'%s' is empty", kPropName);
+#ifdef ON_CUTTLEFISH
+        RLOGE("No virtual modem port configuration found. Both '%s' and '%s' are empty/unset.",
+              kPropModemSimulatorPorts, kPropModemVport);
+#else
+        RLOGE("No virtual modem port configuration found. '%s' is empty/unset.", kPropModemVport);
+#endif
         return 1;
     }
 
     return mainImpl([channelName = std::move(channelName)](){
         return openHostChannel(channelName.c_str());
     });
-#endif
 }

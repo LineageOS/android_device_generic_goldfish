@@ -112,6 +112,7 @@ cc_binary {
         "mesa_gfxstream_guest_android",
         "mesa_platform_virtgpu",
         "mesa_util",
+        "vulkan_util",
     ],
     cflags: [
         "-DUSE_MINIGBM_GRALLOC",

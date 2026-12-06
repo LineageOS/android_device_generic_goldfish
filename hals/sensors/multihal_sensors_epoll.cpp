@@ -70,7 +70,9 @@ bool MultihalSensors::qemuSensorListenerThreadImpl(const int transportFd) {
                     return true;
                 } else if (ev_events & EPOLLIN) {
                     std::unique_lock<std::mutex> lock(m_mtx);
-                    parseQemuSensorEventLocked(&m_protocolState);
+                    if (!parseQemuSensorEventLocked(&m_protocolState)) {
+                        return true;
+                    }
                 }
             } else if (fd == m_sensorThreadFd.get()) {
                 if (ev_events & (EPOLLERR | EPOLLHUP)) {

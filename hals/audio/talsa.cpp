@@ -153,9 +153,12 @@ PcmPtr pcmOpen(const unsigned int dev,
     pcm_config.period_size =
         periodSettings.periodSizeMultiplier * frameCount / periodSettings.periodCount;
     pcm_config.format = PCM_FORMAT_S16_LE;
+    pcm_config.stop_threshold = ULONG_MAX;
     if (isOut) {
-        pcm_config.start_threshold = pcm_config.period_size * (pcm_config.period_count - 1);
-        pcm_config.stop_threshold = pcm_config.period_size * pcm_config.period_count;
+        pcm_config.start_threshold = pcm_config.period_size;
+        pcm_config.silence_size = ULONG_MAX;
+    } else {
+        pcm_config.start_threshold = ULONG_MAX;
     }
 
     pcm_t *pcmRaw = ::pcm_open(dev, card,

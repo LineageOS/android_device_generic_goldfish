@@ -27,20 +27,20 @@
 namespace aidl::android::hardware::graphics::composer3::impl {
 namespace {
 
-static uint32_t getVsyncHzFromProperty() {
+uint32_t getVsyncHzFromProperty() {
     static constexpr const auto kVsyncProp = "ro.boot.qemu.vsync";
 
-    const auto vsyncProp = ::android::base::GetProperty(kVsyncProp, "");
+    const auto vsyncProp = ::android::base::GetProperty(kVsyncProp, "60");
     DEBUG_LOG("%s: prop value is: %s", __FUNCTION__, vsyncProp.c_str());
 
-    uint64_t vsyncPeriod;
-    if (!::android::base::ParseUint(vsyncProp, &vsyncPeriod)) {
-        ALOGE("%s: failed to parse vsync period '%s', returning default 60", __FUNCTION__,
+    uint64_t vsyncHz;
+    if (!::android::base::ParseUint(vsyncProp, &vsyncHz) || vsyncHz == 0) {
+        ALOGE("%s: failed to parse vsync frequency '%s', returning default 60", __FUNCTION__,
               vsyncProp.c_str());
         return 60;
     }
 
-    return static_cast<uint32_t>(vsyncPeriod);
+    return static_cast<uint32_t>(vsyncHz);
 }
 
 HWC3::Error findGoldfishPrimaryDisplay(std::vector<DisplayMultiConfigs>* outDisplays) {
@@ -156,6 +156,7 @@ HWC3::Error findGoldfishSecondaryDisplays(std::vector<DisplayMultiConfigs>* outD
     std::vector<int> propIntParts;
     parseExternalDisplaysFromProperties(propIntParts);
 
+    const int32_t vsyncPeriodNanos = HertzToPeriodNanos(getVsyncHzFromProperty());
     int64_t secondaryDisplayId = 1;
     while (!propIntParts.empty()) {
         DisplayMultiConfigs display;
@@ -163,10 +164,10 @@ HWC3::Error findGoldfishSecondaryDisplays(std::vector<DisplayMultiConfigs>* outD
         display.activeConfigId = 0;
         display.configs.push_back(DisplayConfig(0,                                       //
                                                 /*width=*/propIntParts[1],               //
-                                                /*heighth=*/propIntParts[2],             //
-                                                /*dpiXh=*/propIntParts[3],               //
-                                                /*dpiYh=*/propIntParts[3],               //
-                                                /*vsyncPeriod=*/HertzToPeriodNanos(160)  //
+                                                /*height=*/propIntParts[2],              //
+                                                /*dpiX=*/propIntParts[3],                //
+                                                /*dpiY=*/propIntParts[3],                //
+                                                /*vsyncPeriod=*/vsyncPeriodNanos         //
                                                 ));
         outDisplays->push_back(display);
 
@@ -201,9 +202,9 @@ HWC3::Error findNoOpDisplays(std::vector<DisplayMultiConfigs>* outDisplays) {
         .activeConfigId = 0,
         .configs = {DisplayConfig(0,
                                   /*width=*/720,                          //
-                                  /*heighth=*/1280,                       //
-                                  /*dpiXh=*/320,                          //
-                                  /*dpiYh=*/320,                          //
+                                  /*height=*/1280,                        //
+                                  /*dpiX=*/320,                           //
+                                  /*dpiY=*/320,                           //
                                   /*vsyncPeriod=*/HertzToPeriodNanos(30)  //
                                   )},
     });

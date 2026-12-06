@@ -14,9 +14,10 @@
 
 #include "goldfish_media_utils.h"
 
+#include <array>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
-#include <vector>
 
 #include <log/log.h>
 
@@ -93,7 +94,12 @@ class GoldfishMediaTransportImpl : public GoldfishMediaTransport {
 
   private:
     std::mutex mMemoryMutex;
-    std::vector<bool> mMemoryLotsAvailable = std::vector<bool>(32, true);
+    std::array<bool, 32> mMemoryLotsAvailable = {
+        true, true, true, true, true, true, true, true,
+        true, true, true, true, true, true, true, true,
+        true, true, true, true, true, true, true, true,
+        true, true, true, true, true, true, true, true
+    };
 
     address_space_handle_t mHandle;
     uint64_t mOffset;

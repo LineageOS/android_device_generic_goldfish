@@ -17,6 +17,7 @@
 #define FAILURE_DEBUG_PREFIX "RadioNetwork"
 
 #include <chrono>
+#include <format>
 #include <thread>
 
 #include <utils/SystemClock.h>
@@ -77,10 +78,16 @@ CellIdentityCdma makeCellIdentityCdma(OperatorInfo operatorInfo) {
 }
 
 std::string getMcc(const OperatorInfo& operatorInfo) {
+    if (operatorInfo.operatorNumeric.size() < 3) {
+        return "";
+    }
     return operatorInfo.operatorNumeric.substr(0, 3);
 }
 
 std::string getMnc(const OperatorInfo& operatorInfo) {
+    if (operatorInfo.operatorNumeric.size() < 3) {
+        return "";
+    }
     return operatorInfo.operatorNumeric.substr(3);
 }
 
@@ -249,7 +256,8 @@ CellIdentityResult getCellIdentityImpl(const int areaCode, const int cellId, std
     } else if (const COPS* cops = response->get_if<COPS>()) {
         if ((cops->operators.size() == 1) && (cops->operators[0].isCurrent())) {
             operatorInfo = toOperatorInfo(cops->operators[0]);
-        } else {
+        } else if (!cops->operators.empty()) {
+            // Protocol violation: multiple operators or single non-current operator.
             response->unexpected(FAILURE_DEBUG_PREFIX, __func__);
         }
     } else if (const CmeError* cmeError = response->get_if<CmeError>()) {
@@ -271,7 +279,11 @@ CellIdentityResult getCellIdentityImpl(const int areaCode, const int cellId, std
     if (!response || response->isParseError()) {
         return FAILURE(fail(RadioError::INTERNAL_ERR));
     } else if (const CTEC* ctec = response->get_if<CTEC>()) {
-        mtech = ctec->getCurrentModemTechnology().value();
+        auto techOpt = ctec->getCurrentModemTechnology();
+        if (!techOpt) {
+            return FAILURE(fail(RadioError::RADIO_NOT_AVAILABLE));
+        }
+        mtech = techOpt.value();
     } else {
         response->unexpected(FAILURE_DEBUG_PREFIX, __func__);
     }
@@ -455,9 +467,13 @@ ScopedAStatus RadioNetwork::getAllowedNetworkTypesBitmap(const int32_t serial) {
         if (!response || response->isParseError()) {
             status = FAILURE(RadioError::INTERNAL_ERR);
         } else if (const CTEC* ctec = response->get_if<CTEC>()) {
-            networkTypeBitmap =
-                ratUtils::supportedRadioTechBitmask(
-                    ctec->getCurrentModemTechnology().value());
+            auto techOpt = ctec->getCurrentModemTechnology();
+            if (!techOpt) {
+                status = FAILURE(RadioError::RADIO_NOT_AVAILABLE);
+            } else {
+                networkTypeBitmap =
+                    ratUtils::supportedRadioTechBitmask(techOpt.value());
+            }
         } else {
             response->unexpected(FAILURE_DEBUG_PREFIX, kFunc);
         }
@@ -627,9 +643,13 @@ ScopedAStatus RadioNetwork::getDataRegistrationState(const int32_t serial) {
                 status = FAILURE(RadioError::INTERNAL_ERR);
                 goto failed;
             } else if (const CTEC* ctec = response->get_if<CTEC>()) {
+                auto techOpt = ctec->getCurrentModemTechnology();
+                if (!techOpt) {
+                    status = FAILURE(RadioError::RADIO_NOT_AVAILABLE);
+                    goto failed;
+                }
                 regStateResult.rat =
-                    ratUtils::currentRadioTechnology(
-                        ctec->getCurrentModemTechnology().value());
+                    ratUtils::currentRadioTechnology(techOpt.value());
             } else {
                 response->unexpected(FAILURE_DEBUG_PREFIX, kFunc);
             }
@@ -710,7 +730,8 @@ ScopedAStatus RadioNetwork::getOperator(const int32_t serial) {
                 longName = current.longName;
                 shortName = current.shortName;
                 numeric = current.numeric;
-            } else {
+            } else if (!cops->operators.empty()) {
+                // Protocol violation: multiple operators or single non-current operator.
                 response->unexpected(FAILURE_DEBUG_PREFIX, kFunc);
             }
         } else if (const CmeError* cmeError = response->get_if<CmeError>()) {
@@ -766,10 +787,15 @@ ScopedAStatus RadioNetwork::getVoiceRadioTechnology(const int32_t serial) {
                 makeRadioResponseInfo(serial, FAILURE(RadioError::INTERNAL_ERR)), {});
             return false;
         } else if (const CTEC* ctec = response->get_if<CTEC>()) {
+            auto techOpt = ctec->getCurrentModemTechnology();
+            if (!techOpt) {
+                NOT_NULL(mRadioNetworkResponse)->getVoiceRadioTechnologyResponse(
+                    makeRadioResponseInfo(serial, FAILURE(RadioError::RADIO_NOT_AVAILABLE)), {});
+                return false;
+            }
             NOT_NULL(mRadioNetworkResponse)->getVoiceRadioTechnologyResponse(
                 makeRadioResponseInfo(serial),
-                ratUtils::currentRadioTechnology(
-                    ctec->getCurrentModemTechnology().value()));
+                ratUtils::currentRadioTechnology(techOpt.value()));
             return true;
         } else {
             response->unexpected(FAILURE_DEBUG_PREFIX, kFunc);
@@ -816,9 +842,13 @@ ScopedAStatus RadioNetwork::getVoiceRegistrationState(const int32_t serial) {
                 status = FAILURE(RadioError::INTERNAL_ERR);
                 goto failed;
             } else if (const CTEC* ctec = response->get_if<CTEC>()) {
+                auto techOpt = ctec->getCurrentModemTechnology();
+                if (!techOpt) {
+                    status = FAILURE(RadioError::RADIO_NOT_AVAILABLE);
+                    goto failed;
+                }
                 regStateResult.rat =
-                    ratUtils::currentRadioTechnology(
-                        ctec->getCurrentModemTechnology().value());
+                    ratUtils::currentRadioTechnology(techOpt.value());
             } else {
                 response->unexpected(FAILURE_DEBUG_PREFIX, kFunc);
             }
@@ -1079,7 +1109,7 @@ ScopedAStatus RadioNetwork::setNetworkSelectionModeManual(const int32_t serial,
         case RadioError::NO_NETWORK_FOUND:
             // Put the modem back to automatic, VtsHalRadioTargetTest is not happy otherwise.
             requestPipe("AT+COPS=0");
-            [[fallthrough]];
+            return true;
 
         case RadioError::INTERNAL_ERR:
             return false;
@@ -1435,9 +1465,12 @@ void RadioNetwork::handleUnsolicited(const AtResponse::CFUN& cfun) {
     std::lock_guard<std::mutex> lock(mMtx);
     mRadioState = cfun.state;
     if (cfun.state == modem::RadioState::OFF) {
-        changed = mCreg.state != network::RegState::NOT_REG_MT_NOT_SEARCHING_OP;
+        changed = (mCreg.state != network::RegState::NOT_REG_MT_NOT_SEARCHING_OP) ||
+                  (mCgreg.state != network::RegState::NOT_REG_MT_NOT_SEARCHING_OP) ||
+                  (mCereg.state != network::RegState::NOT_REG_MT_NOT_SEARCHING_OP);
         mCreg.state = network::RegState::NOT_REG_MT_NOT_SEARCHING_OP;
         mCgreg.state = network::RegState::NOT_REG_MT_NOT_SEARCHING_OP;
+        mCereg.state = network::RegState::NOT_REG_MT_NOT_SEARCHING_OP;
     } else {
         changed = false;
     }
@@ -1452,8 +1485,16 @@ void RadioNetwork::handleUnsolicited(const AtResponse::CREG& creg) {
     bool changed;
     {
         std::lock_guard<std::mutex> lock(mMtx);
-        changed = mCreg.state != creg.state;
+        // [CREG State-Only Updates & UI Flickering Fix]
+        // If the CREG update does not contain a valid network technology (parsed as -1/Unknown),
+        // we preserve our previously known cached network technology to prevent the Android UI
+        // status bar from flickering between LTE and "No Service/Unknown".
+        const int newNetworkType = (creg.networkType != -1) ? creg.networkType : mCreg.networkType;
+
+        changed = (mCreg.state != creg.state) || (mCreg.networkType != newNetworkType);
+
         mCreg = creg;
+        mCreg.networkType = newNetworkType;
     }
 
     if (changed && mRadioNetworkIndication) {
@@ -1464,8 +1505,41 @@ void RadioNetwork::handleUnsolicited(const AtResponse::CREG& creg) {
 }
 
 void RadioNetwork::handleUnsolicited(const AtResponse::CGREG& cgreg) {
-    std::lock_guard<std::mutex> lock(mMtx);
-    mCgreg = cgreg;
+    bool changed;
+    {
+        std::lock_guard<std::mutex> lock(mMtx);
+        // [CGREG Technology Caching]
+        // Standard-compliant packet service registration updates may omit the
+        // network technology parameter. Cache the technology to prevent UI flickering.
+        const int newNetworkType = (cgreg.networkType != -1) ? cgreg.networkType : mCgreg.networkType;
+        changed = (mCgreg.state != cgreg.state) || (mCgreg.networkType != newNetworkType);
+        mCgreg = cgreg;
+        mCgreg.networkType = newNetworkType;
+    }
+
+    if (changed && mRadioNetworkIndication) {
+        mRadioNetworkIndication->networkStateChanged(RadioIndicationType::UNSOLICITED);
+        mRadioNetworkIndication->imsNetworkStateChanged(RadioIndicationType::UNSOLICITED);
+    }
+}
+
+void RadioNetwork::handleUnsolicited(const AtResponse::CEREG& cereg) {
+    bool changed;
+    {
+        std::lock_guard<std::mutex> lock(mMtx);
+        // [CEREG Technology Caching]
+        // Standard-compliant LTE packet service registration updates may omit the
+        // network technology parameter. Cache the technology to prevent UI flickering.
+        const int newNetworkType = (cereg.networkType != -1) ? cereg.networkType : mCereg.networkType;
+        changed = (mCereg.state != cereg.state) || (mCereg.networkType != newNetworkType);
+        mCereg = cereg;
+        mCereg.networkType = newNetworkType;
+    }
+
+    if (changed && mRadioNetworkIndication) {
+        mRadioNetworkIndication->networkStateChanged(RadioIndicationType::UNSOLICITED);
+        mRadioNetworkIndication->imsNetworkStateChanged(RadioIndicationType::UNSOLICITED);
+    }
 }
 
 void RadioNetwork::handleUnsolicited(const AtResponse::CSQ& csq) {

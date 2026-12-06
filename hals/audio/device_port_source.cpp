@@ -56,19 +56,17 @@ struct TinyalsaSource : public DevicePortSource {
     TinyalsaSource(unsigned pcmCard, unsigned pcmDevice,
                    const AudioConfig &cfg, uint64_t &frames)
             : mStartNs(systemTime(SYSTEM_TIME_MONOTONIC))
+            , mPcmCard(pcmCard)
+            , mPcmDevice(pcmDevice)
+            , mNumChannels(util::countChannels(cfg.base.channelMask))
             , mSampleRateHz(cfg.base.sampleRateHz)
             , mFrameSize(util::countChannels(cfg.base.channelMask) * sizeof(int16_t))
             , mReadSizeFrames(cfg.frameCount)
             , mExitRequestFd(::eventfd(0, EFD_NONBLOCK))
             , mFrames(frames)
             , mRingBuffer(mFrameSize * cfg.frameCount * 3)
-            , mMixer(pcmCard)
-            , mPcm(talsa::pcmOpen(pcmCard, pcmDevice,
-                                  util::countChannels(cfg.base.channelMask),
-                                  cfg.base.sampleRateHz,
-                                  cfg.frameCount,
-                                  false /* isOut */)) {
-        if (mExitRequestFd.ok() && mPcm) {
+            , mMixer(pcmCard) {
+        if (mExitRequestFd.ok()) {
             mProduceThread = std::thread(&TinyalsaSource::producerThread, this);
         } else {
             mProduceThread = std::thread([](){});
@@ -83,10 +81,6 @@ struct TinyalsaSource : public DevicePortSource {
 
         ALOGD("%s: joining producerThread", __func__);
         mProduceThread.join();
-        if (mPcm) {
-            ALOGD("%s: stopping PCM stream", __func__);
-            LOG_ALWAYS_FATAL_IF(pcm_stop(mPcm.get()) != 0);
-        }
     }
 
     Result getCapturePosition(uint64_t &frames, uint64_t &time) override {
@@ -151,11 +145,6 @@ struct TinyalsaSource : public DevicePortSource {
                 bytesToRead -= writeBufSzBytes;
                 mSentFrames += writeBufSzBytes / mFrameSize;
             } else {
-                ALOGD("TinyalsaSource::%s:%d producerThread was late delivering "
-                      "frames, inserting %zu us of silence",
-                      __func__, __LINE__,
-                      size_t(1000000 * bytesToRead / mFrameSize / mSampleRateHz));
-
                 static const uint8_t zeroes[256] = {0};
 
                 while (bytesToRead > 0) {
@@ -175,72 +164,85 @@ struct TinyalsaSource : public DevicePortSource {
     }
 
     void producerThread() {
-        struct pollfd fds[] = {
-            {
-                .fd = ::pcm_get_poll_fd(mPcm.get()),
-                .events = POLLIN,
-                .revents = 0,
-            },
-            {
-                .fd = mExitRequestFd.get(),
-                .events = POLLIN,
-                .revents = 0,
-            },
-        };
-
         const size_t periodBytes = mReadSizeFrames * mFrameSize;
-
         util::setThreadPriority(SP_AUDIO_SYS, PRIORITY_AUDIO);
-        if (const int err = ::pcm_start(mPcm.get())) {
-            ALOGE("%s: pcm_start failed with '%s' (%d)", __func__,
-                  ::pcm_get_error(mPcm.get()), err);
-            return;
-        }
 
         while (true) {
-            if (::poll(fds, 2, 3000) < 0) {
-                if (errno == EINTR) {
-                    continue;
-                } else {
-                    ALOGE("%s: poll failed with %s (%d)", __func__, ::strerror(errno), errno);
+            talsa::PcmPtr pcm(talsa::pcmOpen(
+                    mPcmCard, mPcmDevice, mNumChannels,
+                    mSampleRateHz, mReadSizeFrames, false /* isOut */));
+            if (!pcm) {
+                return;
+            }
+
+            if (const int err = ::pcm_start(pcm.get())) {
+                ALOGE("%s: pcm_start failed with '%s' (%d)", __func__,
+                      ::pcm_get_error(pcm.get()), err);
+                return;
+            }
+
+            struct pollfd fds[] = {
+                {
+                    .fd = ::pcm_get_poll_fd(pcm.get()),
+                    .events = POLLIN,
+                    .revents = 0,
+                },
+                {
+                    .fd = mExitRequestFd.get(),
+                    .events = POLLIN,
+                    .revents = 0,
+                },
+            };
+
+            while (true) {
+                const int res = ::poll(fds, 2, 100);
+                if (res < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    } else {
+                        ALOGE("%s: poll failed with %s (%d)", __func__, ::strerror(errno), errno);
+                        LOG_ALWAYS_FATAL_IF(pcm_stop(pcm.get()) != 0);
+                        return;
+                    }
+                } else if (!res) {
+                    ALOGW("%s: timeout waiting for tinyalsa, error: '%s'",
+                          __func__, ::pcm_get_error(pcm.get()));
                     break;
+                }
+
+                if (fds[0].revents & ~POLLIN) {
+                    ALOGE("%s: tinyalsa revents=0x%04X, error: '%s'",
+                          __func__, fds[0].revents, ::pcm_get_error(pcm.get()));
+                    break;
+                } else if (fds[0].revents & POLLIN) {
+                    mFramesLost += mRingBuffer.makeRoomForProduce(periodBytes) / mFrameSize;
+
+                    auto chunk = mRingBuffer.getProduceChunk();
+                    const int framesRead = ::pcm_readi(pcm.get(), chunk.data,
+                                                    chunk.size / mFrameSize);
+                    if (framesRead >= 0) {
+                        mRingBuffer.produce(size_t(framesRead) * mFrameSize);
+                    } else if (framesRead != -EAGAIN) {
+                        ALOGE("%s: pcm_readi failed with '%s' (%d)",
+                            __func__, ::pcm_get_error(pcm.get()), framesRead);
+                        break;
+                    }
+                }
+
+                if (fds[1].revents) {
+                    if (fds[1].revents & POLLIN) {
+                        uint64_t val;
+                        ::read(fds[1].fd, &val, sizeof(val));  // clear the event
+                        ALOGD("%s: exiting", __func__);
+                    }
+
+                    LOG_ALWAYS_FATAL_IF(pcm_stop(pcm.get()) != 0);
+                    return;
                 }
             }
 
-            if (fds[0].revents & POLLIN) {
-                mFramesLost += mRingBuffer.makeRoomForProduce(periodBytes) / mFrameSize;
-
-                auto chunk = mRingBuffer.getProduceChunk();
-                const int framesRead = ::pcm_readi(mPcm.get(), chunk.data,
-                                                   chunk.size / mFrameSize);
-                if (framesRead >= 0) {
-                    mRingBuffer.produce(size_t(framesRead) * mFrameSize);
-                } else if (framesRead == -EPIPE) {
-                    if (const int err = ::pcm_prepare(mPcm.get())) {
-                        ALOGE("%s: pcm_prepare failed with '%s' (%d)", __func__,
-                            ::pcm_get_error(mPcm.get()), err);
-                        break;
-                    }
-                    if (const int err = ::pcm_start(mPcm.get())) {
-                        ALOGE("%s: pcm_start failed with '%s' (%d)", __func__,
-                            ::pcm_get_error(mPcm.get()), err);
-                        break;
-                    }
-                } else if (framesRead != -EAGAIN) {
-                    ALOGE("%s: pcm_readi failed with '%s' (%d)",
-                          __func__, ::pcm_get_error(mPcm.get()), framesRead);
-                    break;
-                }
-            }
-
-            if (fds[1].revents & POLLIN) {
-                uint64_t val;
-                ::read(fds[1].fd, &val, sizeof(val));  // clear the event
-                break;
-            }
+            LOG_ALWAYS_FATAL_IF(pcm_stop(pcm.get()) != 0);
         }
-
-        ALOGD("%s: exiting", __func__);
     }
 
     static std::unique_ptr<TinyalsaSource> create(unsigned pcmCard,
@@ -252,7 +254,7 @@ struct TinyalsaSource : public DevicePortSource {
 
         auto src = std::make_unique<TinyalsaSource>(pcmCard, pcmDevice,
                                                     cfg, frames);
-        if (src->mMixer && src->mPcm) {
+        if (src->mMixer) {
             return src;
         } else {
             return FAILURE(nullptr);
@@ -261,6 +263,9 @@ struct TinyalsaSource : public DevicePortSource {
 
 private:
     const nsecs_t mStartNs;
+    const unsigned mPcmCard;
+    const unsigned mPcmDevice;
+    const unsigned mNumChannels;
     const unsigned mSampleRateHz;
     const unsigned mFrameSize;
     const unsigned mReadSizeFrames;
@@ -271,7 +276,6 @@ private:
     std::atomic<uint32_t> mFramesLost = 0;
     RingBuffer mRingBuffer;
     talsa::Mixer mMixer;
-    talsa::PcmPtr mPcm;
     std::thread mProduceThread;
     mutable Mutex mFrameCountersMutex;
 };

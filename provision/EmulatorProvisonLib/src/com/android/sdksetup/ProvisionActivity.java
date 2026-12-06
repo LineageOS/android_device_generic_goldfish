@@ -55,11 +55,10 @@ public abstract class ProvisionActivity extends Activity {
         if (provisionRequired()) {
             preProvivion();
             doProvision();
-            postProvision();
         } else {
-            Log.w(TAG(), "Already provisioned, remove itself.");
-            removeSelf();
+            Log.i(TAG(), "Device already provisioned, finalizing user setup.");
         }
+        postProvision();
 
         finish();  // terminate the activity.
     }
@@ -118,6 +117,9 @@ public abstract class ProvisionActivity extends Activity {
         provisionSkin();
 
         Settings.Secure.putInt(getContentResolver(), Settings.Secure.INSTALL_NON_MARKET_APPS, 1);
+
+        // remove the annoying stylus pop up whenever you focus on text input
+        Settings.Secure.putInt(getContentResolver(), Settings.Secure.STYLUS_HANDWRITING_ENABLED, 0);
     }
 
     protected void provisionWifi(final String ssid) {
@@ -277,7 +279,7 @@ public abstract class ProvisionActivity extends Activity {
     }
 
     protected boolean isVisibleBackgroundUser(Context context) {
-        if (!UserManager.isVisibleBackgroundUsersEnabled()) {
+        if (!UserManager.isVisibleBackgroundFullUsersEnabled()) {
             return false;
         }
         UserHandle user = context.getUser();

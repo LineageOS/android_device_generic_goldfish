@@ -102,6 +102,7 @@ struct RadioSim : public sim::BnRadioSim {
     void handleUnsolicited(const AtResponse::CFUN&);
     void handleUnsolicited(const AtResponse::CUSATP&);
     void handleUnsolicited(const AtResponse::CUSATEND&);
+    void handleUnsolicited(const AtResponse::CPIN&);
     template <class IGNORE> void handleUnsolicited(const IGNORE&) {}
 
     ScopedAStatus responseAcknowledgement() override;

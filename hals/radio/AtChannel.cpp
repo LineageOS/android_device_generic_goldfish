@@ -18,6 +18,7 @@
 
 #include <cstring>
 #include <unistd.h>
+#include <sys/socket.h>
 
 #include "AtChannel.h"
 #include "debug.h"
@@ -70,8 +71,16 @@ AtChannel::AtChannel(HostChannelFactory hostChannelFactory,
 
 AtChannel::~AtChannel() {
     queueRequester({});
+    {
+        std::lock_guard<std::mutex> lock(mHostChannelMtx);
+        if (mHostChannel.ok()) {
+            ::shutdown(mHostChannel.get(), SHUT_RDWR);
+        }
+    }
     mRequestThread.join();
-    mReaderThread.join();
+    if (mReaderThread.joinable()) {
+        mReaderThread.join();
+    }
 }
 
 void AtChannel::queueRequester(Requester requester) {
@@ -133,6 +142,10 @@ void AtChannel::broadcastResponse(const AtResponsePtr& response) {
 
 void AtChannel::resetHostChannel(unique_fd fd) {
     std::lock_guard<std::mutex> lock(mHostChannelMtx);
+    // Explicitly unblock the reader thread before closing the socket.
+    if (mHostChannel.ok()) {
+        ::shutdown(mHostChannel.get(), SHUT_RDWR);
+    }
     mHostChannel = std::move(fd);
 }
 
@@ -184,6 +197,8 @@ bool AtChannel::receiveResponses(const int hostChannelFd,
                 return FAILURE_V(false, "fd=%d, err=%s (%d)",
                                  hostChannelFd, ::strerror(err), err);
             }
+        } else {
+            return false;
         }
     } else {
         const size_t newSize = std::max(unconsumedSize + 1024, unconsumed->capacity());
@@ -203,10 +218,10 @@ bool AtChannel::receiveResponses(const int hostChannelFd,
                 return FAILURE_V(false, "fd=%d, err=%s (%d)",
                                  hostChannelFd, ::strerror(err), err);
             }
+        } else {
+            return false;
         }
     }
-
-    return true;
 }
 
 // NOTE: [begin, end) could contain one or more requests,

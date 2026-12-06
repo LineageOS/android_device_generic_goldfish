@@ -29,7 +29,9 @@ struct Parser {
     bool hasMore() const { return matchSoFar() && (mBegin != mEnd); }
     char front() const { return hasMore() ? *mBegin : char(-1); }
 
+    Parser& advanceTo(const Parser& other);
     Parser& skip(char c);
+    Parser& skipOptional(char c);
     Parser& skip(const char* s);
     Parser& operator()(char* result);
     Parser& operator()(int* result, int base = 10);

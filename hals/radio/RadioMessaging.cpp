@@ -16,6 +16,8 @@
 
 #define FAILURE_DEBUG_PREFIX "RadioMessaging"
 
+#include <format>
+
 #include "RadioMessaging.h"
 
 #include "atCmds.h"
@@ -261,18 +263,22 @@ done:   return {makeRadioResponseInfo(serial, status), {}};
     response =
         mAtConversation(requestPipe, request,
                         [](const AtResponse& response) -> bool {
-                           return response.holds<CMGS>();
+                           return response.holds<CMGS>() ||
+                                  response.isOK() ||
+                                  response.holds<AtResponse::CmeError>();
                         });
     if (!response || response->isParseError()) {
         status = FAILURE(RadioError::INTERNAL_ERR);
         goto done;
     } else if (const CMGS* cmgs = response->get_if<CMGS>()) {
         sendSmsResult.messageRef = cmgs->messageRef;
-    } else {
+    } else if (const AtResponse::CmeError* cmeError = response->get_if<AtResponse::CmeError>()) {
+        status = cmeError->getErrorAndLog(FAILURE_DEBUG_PREFIX, __func__, __LINE__);
+    } else if (!response->isOK()) {
         response->unexpected(FAILURE_DEBUG_PREFIX, __func__);
     }
 
-    return {makeRadioResponseInfo(serial), std::move(sendSmsResult)};
+    return {makeRadioResponseInfo(serial, status), std::move(sendSmsResult)};
 }
 
 
@@ -373,7 +379,7 @@ ScopedAStatus RadioMessaging::setGsmBroadcastConfig(
             response->unexpected(FAILURE_DEBUG_PREFIX, kFunc);
         }
 
-        NOT_NULL(mRadioMessagingResponse)->setSmscAddressResponse(
+        NOT_NULL(mRadioMessagingResponse)->setGsmBroadcastConfigResponse(
             makeRadioResponseInfo(serial, status));
         return status != RadioError::INTERNAL_ERR;
     });
@@ -433,7 +439,7 @@ ScopedAStatus RadioMessaging::writeSmsToSim(const int32_t serial,
         RadioError status = RadioError::NONE;
         int messageRef = -1;
 
-        std::string request = std::format("AT+CMGW=%d,%d",
+        std::string request = std::format("AT+CMGW={0:d},{1:d}",
             smsWriteArgs.pdu.size() / 2, smsWriteArgs.status);
 
         AtResponsePtr response =

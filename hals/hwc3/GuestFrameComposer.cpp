@@ -595,30 +595,6 @@ HWC3::Error GuestFrameComposer::onActiveConfigChange(Display* /*display*/) {
     return HWC3::Error::None;
 };
 
-HWC3::Error GuestFrameComposer::getDisplayConfigsFromSystemProp(
-    std::vector<GuestFrameComposer::DisplayConfig>* configs) {
-    DEBUG_LOG("%s", __FUNCTION__);
-
-    std::vector<int> propIntParts;
-    parseExternalDisplaysFromProperties(propIntParts);
-
-    while (!propIntParts.empty()) {
-        DisplayConfig display_config = {
-            .width = propIntParts[1],
-            .height = propIntParts[2],
-            .dpiX = propIntParts[3],
-            .dpiY = propIntParts[3],
-            .refreshRateHz = 160,
-        };
-
-        configs->push_back(display_config);
-
-        propIntParts.erase(propIntParts.begin(), propIntParts.begin() + 5);
-    }
-
-    return HWC3::Error::None;
-}
-
 HWC3::Error GuestFrameComposer::validateDisplay(Display* display, DisplayChanges* outChanges) {
     const auto displayId = display->getId();
     DEBUG_LOG("%s display:%" PRIu64, __FUNCTION__, displayId);

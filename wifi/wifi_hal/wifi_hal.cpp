@@ -15,9 +15,11 @@
  */
 
 #include <memory>
+#include <cstring>
 #include "halstate.h"
 #include "info.h"
 #include "interface.h"
+#include "log.h"
 
 template<typename>
 struct NotSupportedFunction;
@@ -414,6 +416,30 @@ wifi_error wifi_stop_sending_offloaded_packet(wifi_request_id id,
 
     return asInterface(handle)->stopSendingOffloadedPacket(id);
 }
+wifi_error wifi_virtual_interface_create(wifi_handle /* handle */, const char* ifname,
+                                         wifi_interface_type iftype) {
+    if (ifname == nullptr) {
+        ALOGE("wifi_virtual_interface_create: ifname is null");
+        return WIFI_ERROR_INVALID_ARGS;
+    }
+    ALOGI("wifi_virtual_interface_create: ifname=%s, iftype=%d", ifname, iftype);
+    if (strcmp(ifname, "wlan1") == 0 || strcmp(ifname, "ap0") == 0) {
+        return WIFI_SUCCESS;
+    }
+    return WIFI_ERROR_NOT_SUPPORTED;
+}
+
+wifi_error wifi_virtual_interface_delete(wifi_handle /* handle */, const char* ifname) {
+    if (ifname == nullptr) {
+        ALOGE("wifi_virtual_interface_delete: ifname is null");
+        return WIFI_ERROR_INVALID_ARGS;
+    }
+    ALOGI("wifi_virtual_interface_delete: ifname=%s", ifname);
+    if (strcmp(ifname, "wlan1") == 0 || strcmp(ifname, "ap0") == 0) {
+        return WIFI_SUCCESS;
+    }
+    return WIFI_ERROR_NOT_SUPPORTED;
+}
 
 wifi_error init_wifi_vendor_hal_func_table(wifi_hal_fn* fn)
 {
@@ -422,6 +448,8 @@ wifi_error init_wifi_vendor_hal_func_table(wifi_hal_fn* fn)
     }
     fn->wifi_initialize = wifi_initialize;
     fn->wifi_cleanup = wifi_cleanup;
+    fn->wifi_virtual_interface_create = wifi_virtual_interface_create;
+    fn->wifi_virtual_interface_delete = wifi_virtual_interface_delete;
     fn->wifi_event_loop = wifi_event_loop;
     fn->wifi_get_supported_feature_set = wifi_get_supported_feature_set;
 

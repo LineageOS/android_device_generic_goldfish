@@ -174,20 +174,25 @@ ndk::ScopedAStatus GnssMeasurementInterface::setCallbackImpl(
     std::lock_guard<std::mutex> lock(mMtx);
     mRunning = true;
     mThread = std::thread([this, callback, interval](){
-        std::unique_lock<std::mutex> lock(mMtx);
-        if (!mRunning) {
-            return;
+        {
+            std::unique_lock<std::mutex> lock(mMtx);
+            if (!mRunning) {
+                return;
+            }
         }
 
         Clock::time_point wakeupT = Clock::now() + interval;
         for (unsigned gnssDataIndex = 0;; gnssDataIndex = (gnssDataIndex + 1) % mGnssData.size(),
                                           wakeupT += interval) {
-            mThreadNotification.wait_until(lock, wakeupT);
-            if (!mRunning) {
-                return;
+            GnssData data;
+            {
+                std::unique_lock<std::mutex> lock(mMtx);
+                mThreadNotification.wait_until(lock, wakeupT);
+                if (!mRunning) {
+                    return;
+                }
+                data = mGnssData[gnssDataIndex];
             }
-
-            GnssData& data = mGnssData[gnssDataIndex];
             updateGnssDataTime(data);
             callback->gnssMeasurementCb(data);
         }

@@ -10,3 +10,8 @@ cursor.orientationAware = 1
 # This will indicate to input flinger than it should link this input device
 # with the virtual display.
 touch.displayId = virtual:com.android.emulator.multidisplay:1234571
+
+# Allow touches while the screen is off
+touch.enableForInactiveViewport = 1
+
+touch.wake = 1

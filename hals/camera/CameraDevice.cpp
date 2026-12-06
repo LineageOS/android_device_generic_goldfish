@@ -574,8 +574,8 @@ CameraMetadataMap CameraDevice::constructDefaultRequestSettingsImpl(const Reques
 
     m[ANDROID_SCALER_CROP_REGION]
         .add<int32_t>(0).add<int32_t>(0)
-        .add<int32_t>(sensorSize.width - 1)
-        .add<int32_t>(sensorSize.height - 1);
+        .add<int32_t>(sensorSize.width)
+        .add<int32_t>(sensorSize.height);
 
     m[ANDROID_SENSOR_EXPOSURE_TIME] = int64_t(mHwCamera->getDefaultSensorExpTime());
     m[ANDROID_SENSOR_FRAME_DURATION] = int64_t(mHwCamera->getDefaultSensorFrameDuration());

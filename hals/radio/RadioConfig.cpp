@@ -20,6 +20,7 @@
 
 #include "RadioConfig.h"
 
+#include "AtQueryHelper.h"
 #include "atCmds.h"
 #include "debug.h"
 #include "makeRadioResponseInfo.h"
@@ -88,8 +89,12 @@ failed:     NOT_NULL(mRadioConfigResponse)->getSimSlotsStatusResponse(
             switch (cpin->state) {
             case CPIN::State::READY:
                 simSlotStatus.cardState = sim::CardStatus::STATE_PRESENT;
-                simSlotStatus.atr = "";  // TODO 3BF000818000
-                simSlotStatus.eid = "";  // TODO
+                if (auto atr = queryAtr(requestPipe, mAtConversation)) {
+                    simSlotStatus.atr = *atr;
+                }
+                if (auto eid = queryEid(requestPipe, mAtConversation)) {
+                    simSlotStatus.eid = *eid;
+                }
                 break;
 
             case CPIN::State::PIN:
@@ -141,6 +146,10 @@ failed:     NOT_NULL(mRadioConfigResponse)->getSimSlotsStatusResponse(
 
             simSlotStatus.portInfo.push_back(std::move(simPortInfo));
         }
+
+        RLOGE("%s: cardState=%d, atr=%s, eid=%s", kFunc,
+              (int)simSlotStatus.cardState, simSlotStatus.atr.c_str(),
+              simSlotStatus.eid.c_str());
 
         NOT_NULL(mRadioConfigResponse)->getSimSlotsStatusResponse(
                 makeRadioResponseInfo(serial), { std::move(simSlotStatus) });

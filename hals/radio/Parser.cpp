@@ -35,6 +35,20 @@ Parser& Parser::skip(const char c) {
     return *this;
 }
 
+Parser& Parser::advanceTo(const Parser& other) {
+    if (mBegin && other.mBegin) {
+        mBegin = other.mBegin;
+    }
+    return *this;
+}
+
+Parser& Parser::skipOptional(const char c) {
+    if (mBegin && (mBegin != mEnd) && (*mBegin == c)) {
+        ++mBegin;
+    }
+    return *this;
+}
+
 Parser& Parser::skip(const char* s) {
     if (mBegin) {
         while (mBegin != mEnd) {

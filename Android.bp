@@ -14,7 +14,11 @@
  * limitations under the License.
  */
 
-soong_namespace {}
+soong_namespace {
+    imports: [
+        "external/wireless-regdb",
+    ],
+}
 
 package {
     default_applicable_licenses: ["device_generic_goldfish_license"],

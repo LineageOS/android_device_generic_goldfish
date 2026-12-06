@@ -94,8 +94,9 @@
 
     <string-array name="config_perDeviceStateRotationLockDefaults" translatable="false">
         <item>0:1</item> <!-- CLOSED -> LOCKED -->
-        <item>2:0:1</item> <!-- HALF_OPENED -> IGNORED and fallback to device state OPENED -->
-        <item>1:2</item> <!-- OPENED -> UNLOCKED -->
+        <item>1:0:2</item> <!-- HALF_OPENED -> IGNORED and fallback to device state OPENED -->
+        <item>2:2</item> <!-- OPENED -> UNLOCKED -->
+        <item>3:0:0</item> <!-- REAR_DISPLAY -> IGNORED and fallback to device state CLOSED -->
     </string-array>
 
     <bool name="config_supportMicNearUltrasound">true</bool>

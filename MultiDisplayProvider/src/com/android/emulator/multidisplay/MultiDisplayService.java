@@ -39,6 +39,7 @@ import java.util.stream.Collectors;
 
 public final class MultiDisplayService extends Service {
     private static final String TAG = "MultiDisplayService";
+    private static final boolean DEBUG = Log.isLoggable(TAG, Log.DEBUG);
     private static final String DISPLAY_NAME = "Emulator 2D Display";
     private static final String[] UNIQUE_DISPLAY_ID = new String[]{"notUsed", "1234562",
                                                                    "1234563", "1234564",
@@ -370,21 +371,23 @@ public final class MultiDisplayService extends Service {
             while(nativeOpen() <= 0) {
                 Log.e(TAG, "failed to open multiDisplay pipe, retry");
             }
-            Log.d(TAG, "success open multiDisplay pipe");
+            Log.i(TAG, "success open multiDisplay pipe");
+            int[] array = new int[6];
             while(true) {
-                Log.d(TAG, "waiting to read pipe");
-                int[] array = {0, 0, 0, 0, 0, 0};
+                Arrays.fill(array, 0);
+                if (DEBUG) {
+                    Log.d(TAG, "waiting to read pipe");
+                }
                 if (!nativeReadPipe(array)) {
                     Log.e(TAG, "failed and try again");
                     continue;
                 }
-                Log.d(TAG, "have read something from pipe");
-                Log.d(TAG, "run(): array= " + Arrays.toString(array));
+                if (DEBUG) {
+                    Log.d(TAG, "have read something from pipe");
+                    Log.d(TAG, "run(): array= " + Arrays.toString(array));
+                }
                 switch (array[0]) {
                     case ADD: {
-                        for (int j = 0; j < 6; j++) {
-                            Log.d(TAG, "received " + array[j]);
-                        }
                         int i = array[1];
                         int width = array[2];
                         int height = array[3];
@@ -408,27 +411,30 @@ public final class MultiDisplayService extends Service {
                         break;
                     }
                     case SET_DISPLAY: {
-                         for (int j = 0; j < 6; j++) {
-                             Log.d(TAG, "SET_DISPLAY received " + array[j]);
-                         }
                          if (mSurfaceFlinger == null) {
-                             Log.d(TAG, "obtain surfaceflinger " );
+                             if (DEBUG) {
+                                 Log.d(TAG, "obtain surfaceflinger " );
+                             }
                              mSurfaceFlinger = ServiceManager.getService("SurfaceFlinger");
                          }
                          if (mSurfaceFlinger != null) {
                              int i = array[1];
                              Parcel data = Parcel.obtain();
-                             data.writeInterfaceToken(SURFACE_COMPOSER_INTERFACE_KEY);
-                             data.writeInt(i);
                              try {
+                                 data.writeInterfaceToken(SURFACE_COMPOSER_INTERFACE_KEY);
+                                 data.writeInt(i);
                                  if (i >=0) {
                                     mSurfaceFlinger.transact(1035, data, null, 0 /* flags */);
-                                    Log.d(TAG, "setting display to " + i);
+                                    if (DEBUG) {
+                                        Log.d(TAG, "setting display to " + i);
+                                    }
                                  } else {
                                     Log.e(TAG, "invalid display id " + i);
                                  }
                              } catch (RemoteException e) {
                                  Log.e(TAG, "Could not set display:" + e.toString());
+                             } finally {
+                                 data.recycle();
                              }
                          } else {
                              Log.e(TAG, "cannot get SurfaceFlinger service");

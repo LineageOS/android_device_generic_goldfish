@@ -45,7 +45,6 @@ BOARD_VENDOR_RAMDISK_KERNEL_MODULES := \
 
 ifneq ($(filter %_minigbm, $(TARGET_PRODUCT)),)
 EMULATOR_EXCLUDE_KERNEL_MODULES := \
-    $(VIRTUAL_DEVICE_KERNEL_MODULES_PATH)/goldfish_address_space.ko \
     $(VIRTUAL_DEVICE_KERNEL_MODULES_PATH)/goldfish_pipe.ko \
     $(VIRTUAL_DEVICE_KERNEL_MODULES_PATH)/goldfish_sync.ko
 else
